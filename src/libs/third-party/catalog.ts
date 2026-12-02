@@ -37,7 +37,7 @@ export const getParticipant = async () => {
         ) {
             const { token } = await generateBearerTokenFromSecret();
 
-            const [checkNeedRegister, checkNeedRegisterError] = await handle(
+            const [checkNeedRegister] = await handle(
                 axios.post(
                     urlChecker(catalogURI, 'participants/check'),
                     {
@@ -55,12 +55,6 @@ export const getParticipant = async () => {
                 )
             );
 
-            if (checkNeedRegisterError) {
-                Logger.error({
-                    message: checkNeedRegisterError.message,
-                    location: checkNeedRegisterError.stack,
-                });
-            }
             return checkNeedRegister.participant;
         }
     } catch (error) {
