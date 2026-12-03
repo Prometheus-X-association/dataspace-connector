@@ -3,6 +3,8 @@ import {urlChecker} from '../../utils/urlChecker';
 import * as https from 'node:https';
 import {checkConnectorProxy} from "./proxy";
 import {getProxy} from "../loaders/configuration";
+import { guardedPost } from '../../utils/ssrfGuard';
+import { peerGuardOptions } from '../../utils/trustedOrigins';
 
 export const providerExport = async (
     providerEndpoint: string,
@@ -13,7 +15,7 @@ export const providerExport = async (
         rejectUnauthorized: false,
     });
 
-    return axios.post(
+    return guardedPost(
         urlChecker(
             providerEndpoint,
             `provider/export${infrastructure ? '?infrastructure=true' : ''}`
@@ -25,7 +27,8 @@ export const providerExport = async (
             dataExchangeId: consumerDataExchange,
             endpoint: providerEndpoint,
             configProxy: getProxy()
-        })) ?? {httpsAgent: agent}
+        })) ?? {httpsAgent: agent},
+        await peerGuardOptions()
     );
 };
 
@@ -38,7 +41,7 @@ export const providerImport = async (
         rejectUnauthorized: false,
     });
 
-    return axios.post(urlChecker(providerEndpoint, 'provider/import'), {
+    return guardedPost(urlChecker(providerEndpoint, 'provider/import'), {
             data,
             consumerDataExchange,
         },
@@ -46,7 +49,8 @@ export const providerImport = async (
             dataExchangeId: consumerDataExchange,
             endpoint: providerEndpoint,
             configProxy: getProxy()
-        })) ?? {httpsAgent: agent});
+        })) ?? {httpsAgent: agent},
+        await peerGuardOptions());
 };
 
 export const providerDSP = async (

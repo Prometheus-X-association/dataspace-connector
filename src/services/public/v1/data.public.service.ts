@@ -19,32 +19,50 @@ import { processLeftOperands } from '../../../utils/leftOperandProcessor';
 import { triggerInfrastructureFlowService } from './infrastructure.public.service';
 import { IDecryptedConsent } from '../../../utils/types/decryptConsent';
 import { getCatalogData } from '../../../libs/third-party/catalog';
-import { validateConsent } from '../../../libs/third-party/validateConsent';
+import { verifyConsent } from '../../../libs/third-party/validateConsent';
+import { ConsentVerificationError } from '../../../utils/consentVerification';
 
 export interface ImportDataParams {
     data: any;
     user: any;
     signedConsent: string;
     encrypted: string;
+    consentSignature?: string;
     apiResponseRepresentation: any;
     isPayload: boolean;
     resource: any;
 }
 
+/**
+ * Imports data received under a consent.
+ * The consent is verified with the consent manager and the user must be the one the consent names for this connector.
+ */
 export const importDataService = async ({
     data,
     user,
     signedConsent,
     encrypted,
+    consentSignature,
     apiResponseRepresentation,
     isPayload,
     resource,
 }: ImportDataParams): Promise<DataExchangeResult> => {
     try {
-        const decryptedConsent = await decryptSignedConsent(
+        const { decryptedConsent, validation } = await verifyConsent(
             signedConsent,
-            encrypted
+            encrypted,
+            { consentSignature, roles: [isPayload ? 'provider' : 'consumer'] }
         );
+        const expectedUser = (
+            isPayload
+                ? (decryptedConsent as any).providerUserIdentifier
+                : (decryptedConsent as any).consumerUserIdentifier
+        )?.identifier;
+        if (expectedUser === undefined || String(user) !== String(expectedUser)) {
+            throw new ConsentVerificationError(
+                'user does not match the consent user identifier'
+            );
+        }
         const dataExchange = await DataExchange.findOne({
             providerDataExchange: decryptedConsent.providerDataExchangeId,
         });
@@ -98,8 +116,11 @@ export const importDataService = async ({
 
                     if (softwareResourceSD.isAPI && apiResponseRepresentation) {
                         await axios({
-                            url: (decryptedConsent as any).dataProvider
-                                .endpoints.dataImport,
+                            url:
+                                validation.consent?.dataProvider?.endpoints
+                                    ?.dataImport ??
+                                (decryptedConsent as any).dataProvider
+                                    .endpoints.dataImport,
                             method: 'POST',
                             data: {
                                 data: payload,
@@ -107,6 +128,7 @@ export const importDataService = async ({
                                     .providerUserIdentifier.identifier,
                                 signedConsent: signedConsent,
                                 encrypted,
+                                consentSignature,
                                 resource,
                                 isPayload: true,
                             },
@@ -149,18 +171,25 @@ export const importDataService = async ({
     }
 };
 
+/**
+ * Exports data under a consent.
+ * The consent is verified with the consent manager and the data only goes to the import endpoint and user the consent manager records.
+ */
 export const exportDataService = async ({
     signedConsent,
     encrypted,
+    consentSignature,
 }: {
     signedConsent: string;
     encrypted: string;
+    consentSignature?: string;
 }): Promise<DataExchangeResult> => {
     try {
         // Decrypt signed consent and retrieve token + consentId
         const decryptedConsent = await decryptSignedConsent(
             signedConsent,
-            encrypted
+            encrypted,
+            consentSignature
         );
 
         // Get dataExchange
@@ -169,7 +198,11 @@ export const exportDataService = async ({
         );
         try {
             // Send validation verification to VisionsTrust to receive user info and DataTypes
-            const validation = await validateConsent(signedConsent, encrypted);
+            const { validation } = await verifyConsent(
+                signedConsent,
+                encrypted,
+                { consentSignature, roles: ['provider'] }
+            );
             const { verified } = validation;
 
             if (!verified) {
@@ -212,15 +245,20 @@ export const exportDataService = async ({
                             dataExchange,
                             data,
                             signedConsent,
-                            encrypted
+                            encrypted,
+                            consentSignature,
                         });
                     } else {
                         //Trigger the generic flow
                         await triggerGenericFlow({
                             decryptedConsent,
+                            importEndpoint:
+                                validation.consent?.dataConsumer?.endpoints
+                                    ?.dataImport,
                             data,
                             signedConsent,
                             encrypted,
+                            consentSignature,
                             dataResourceSD,
                             dt,
                         });
@@ -263,24 +301,30 @@ export const exportDataService = async ({
 
 const triggerGenericFlow = async (props: {
     decryptedConsent: IDecryptedConsent;
+    importEndpoint?: string;
     data: any;
     signedConsent: string;
     encrypted: string;
+    consentSignature?: string;
     dataResourceSD: any;
     dt: { serviceOffering: string; resource: string };
 }) => {
     const {
         decryptedConsent,
+        importEndpoint,
         data,
         signedConsent,
         encrypted,
+        consentSignature,
         dataResourceSD,
         dt,
     } = props;
     try {
         // POST the data to the import service
         const importResponse = await axios({
-            url: (decryptedConsent as any).dataConsumer.endpoints.dataImport,
+            url:
+                importEndpoint ??
+                (decryptedConsent as any).dataConsumer.endpoints.dataImport,
             method: 'POST',
             data: {
                 data: data,
@@ -288,6 +332,7 @@ const triggerGenericFlow = async (props: {
                     .identifier,
                 signedConsent: signedConsent,
                 encrypted,
+                consentSignature,
                 resource: dt.resource,
                 apiResponseRepresentation: !!(
                     dataResourceSD.isPayloadForAPI &&

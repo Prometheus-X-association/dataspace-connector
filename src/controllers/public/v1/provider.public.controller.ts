@@ -6,6 +6,7 @@ import { getCatalogData } from '../../../libs/third-party/catalog';
 import { Logger } from '../../../libs/loggers';
 import { DataExchange } from '../../../utils/types/dataExchange';
 import { ProviderExportService } from '../../../services/public/v1/provider.public.service';
+import { assertLocalResourceEnabled } from '../../../utils/contractTrust';
 
 /**
  * provider export data from data representation
@@ -25,7 +26,9 @@ export const providerExport = async (req: Request, res: Response) => {
             location: e.stack,
         });
 
-        return restfulResponse(res, e.statusCode, { success: false });
+        return restfulResponse(res, e.statusCode ?? 500, {
+            success: false,
+        });
     }
 };
 
@@ -42,8 +45,16 @@ export const providerImport = async (req: Request, res: Response) => {
             consumerDataExchange: consumerDataExchange,
         }).lean();
 
+        if (!dataExchange) {
+            return restfulResponse(res, 404, { success: false });
+        }
+
         const [catalogServiceOffering] = await handle(
             getCatalogData(dataExchange.resources[0].serviceOffering)
+        );
+
+        await assertLocalResourceEnabled(
+            catalogServiceOffering?.dataResources?.[0]
         );
 
         const [catalogSoftwareResource] = await handle(
@@ -83,6 +94,6 @@ export const providerImport = async (req: Request, res: Response) => {
             location: e.stack,
         });
 
-        return restfulResponse(res, 500, { success: false });
+        return restfulResponse(res, e.statusCode ?? 500, { success: false });
     }
 };

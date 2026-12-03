@@ -28,6 +28,7 @@ export type ControlPlaneTransferMetadata = {
 export type ControlPlaneConsent = {
     signedConsent: string;
     encrypted: string;
+    consentSignature?: string;
 };
 
 export type ControlPlaneTrigger = {
@@ -94,11 +95,13 @@ export const createConsentControlPlaneExchange = async (
 ): Promise<IDataExchange> => {
     const decryptedConsent = await decryptSignedConsent(
         consent.signedConsent,
-        consent.encrypted
+        consent.encrypted,
+        consent.consentSignature
     );
     const validation = await validateConsent(
         consent.signedConsent,
-        consent.encrypted
+        consent.encrypted,
+        { consentSignature: consent.consentSignature, roles: ['provider'] }
     );
     if (!validation.verified) {
         throw new ExchangeError(
@@ -273,11 +276,13 @@ export const authorizeControlPlaneParticipant = async (
             }
             const decryptedConsent = await decryptSignedConsent(
                 consent.signedConsent,
-                consent.encrypted
+                consent.encrypted,
+                consent.consentSignature
             );
             const validation = await validateConsent(
                 consent.signedConsent,
-                consent.encrypted
+                consent.encrypted,
+                { consentSignature: consent.consentSignature }
             );
             if (
                 !validation.verified ||

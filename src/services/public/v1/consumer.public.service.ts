@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { Logger } from '../../../libs/loggers';
 import { handle } from '../../../libs/loaders/handler';
 import {
@@ -8,7 +7,7 @@ import {
     IServiceChain,
     IParams,
 } from '../../../utils/types/dataExchange';
-import {getEndpoint, getVersion, getProxy} from '../../../libs/loaders/configuration';
+import {getEndpoint, getVersion} from '../../../libs/loaders/configuration';
 import { getCatalogData } from '../../../libs/third-party/catalog';
 import { ExchangeError } from '../../../libs/errors/exchangeError';
 import { getContract } from '../../../libs/third-party/contract';
@@ -18,8 +17,13 @@ import { postRepresentation } from '../../../libs/loaders/representationFetcher'
 import { providerImport } from '../../../libs/third-party/provider';
 import { getCredentialByIdService } from '../../private/v1/credential.private.service';
 import postgres from 'postgres';
-import { checkConnectorProxy } from '../../../libs/third-party/proxy';
 import {urlChecker} from "../../../utils/urlChecker";
+import {
+    assertContractSigned,
+    assertPurposesTrusted,
+} from '../../../utils/contractTrust';
+import { guardedPost } from '../../../utils/ssrfGuard';
+import { peerGuardOptions } from '../../../utils/trustedOrigins';
 
 export const triggerBilateralFlow = async (props: {
     contract: string;
@@ -50,16 +54,12 @@ export const triggerBilateralFlow = async (props: {
 
     // retrieve contract
     const [contractResponse] = await handle(getContract(contract));
+    assertContractSigned(contractResponse);
     // get Provider endpoint
 
     if(!data){
         const [providerResponse] = await handle(
-            axios.get(
-                contractResponse.dataProvider,
-                await checkConnectorProxy({
-                    configProxy: getProxy(),
-                })
-            )
+            getCatalogData(contractResponse.dataProvider)
         );
 
         if (!providerResponse?.dataspaceEndpoint) {
@@ -77,12 +77,7 @@ export const triggerBilateralFlow = async (props: {
         providerEndpoint = providerResponse?.dataspaceEndpoint;
 
         const [resourceResponse] = await handle(
-            axios.get(
-                contractResponse.serviceOffering,
-                await checkConnectorProxy({
-                    configProxy: getProxy(),
-                })
-            )
+            getCatalogData(contractResponse.serviceOffering)
         );
 
         mappedDataResources = resourcesMapper({
@@ -94,12 +89,7 @@ export const triggerBilateralFlow = async (props: {
     }
 
     const [purposeResponse] = await handle(
-        axios.get(
-            contractResponse.purpose[0].purpose,
-            await checkConnectorProxy({
-                configProxy: getProxy(),
-            })
-        )
+        getCatalogData(contractResponse.purpose[0].purpose)
     );
 
     const mappedSoftwareResources = resourcesMapper({
@@ -132,12 +122,7 @@ export const triggerBilateralFlow = async (props: {
         await dataExchange.createDataExchangeToOtherParticipant('provider');
     } else {
         const [consumerResponse] = await handle(
-            axios.get(
-                contractResponse.dataConsumer,
-                await checkConnectorProxy({
-                    configProxy: getProxy(),
-                })
-            )
+            getCatalogData(contractResponse.dataConsumer)
         );
         dataExchange = await DataExchange.create({
             consumerEndpoint: consumerResponse?.dataspaceEndpoint,
@@ -198,6 +183,7 @@ export const triggerEcosystemFlow = async (props: {
 
     // retrieve contract
     const [contractResponse] = await handle(getContract(contract));
+    assertContractSigned(contractResponse);
 
     if (serviceChainId) {
         const { resource, purpose, dp } = verifyDataProcessingInContract(
@@ -278,12 +264,7 @@ export const triggerEcosystemFlow = async (props: {
         );
 
         const [providerSelfDescriptionResponse] = await handle(
-            axios.get(
-                providerSelfDescription.participant,
-                await checkConnectorProxy({
-                    configProxy: getProxy(),
-                })
-            )
+            getCatalogData(providerSelfDescription.participant)
         );
 
         providerEndpoint= providerSelfDescriptionResponse?.dataspaceEndpoint;
@@ -311,12 +292,7 @@ export const triggerEcosystemFlow = async (props: {
     );
 
     const [consumerSelfDescriptionResponse] = await handle(
-        axios.get(
-            consumerSelfDescription.participant,
-            await checkConnectorProxy({
-                configProxy: getProxy(),
-            })
-        )
+        getCatalogData(consumerSelfDescription.participant)
     );
 
     //case participant is provider and consumer
@@ -567,10 +543,28 @@ export const consumerImportService = async (props: {
         processedData = Buffer.from(data);
     }
 
+    if (typeof providerDataExchange !== 'string' || !providerDataExchange) {
+        throw new ExchangeError(
+            'Invalid data exchange identifier',
+            'consumerImportService',
+            400
+        );
+    }
+
     //Get dataExchange
     const dataExchange = await DataExchange.findOne({
         providerDataExchange: providerDataExchange,
     });
+
+    if (!dataExchange) {
+        throw new ExchangeError(
+            'Data exchange not found',
+            'consumerImportService',
+            404
+        );
+    }
+
+    await assertPurposesTrusted(dataExchange);
 
     for (const purpose of dataExchange.purposes) {
         const [catalogSoftwareResource] = await handle(
@@ -634,6 +628,15 @@ export const consumerImportService = async (props: {
                     break;
                 }
 
+                if (!sqlConfig?.query) {
+                    const message = `No SQL query defined for ${purpose?.resource} in catalog`;
+                    Logger.error({
+                        message,
+                        location: 'consumerImportService',
+                    });
+                    throw new Error(message);
+                }
+
                 if (sqlConfig?.credential) {
                     cred = await getCredentialByIdService(
                         sqlConfig?.credential
@@ -649,9 +652,7 @@ export const consumerImportService = async (props: {
                         password: cred?.value,
                     });
 
-                    consumerResponse = await sql.unsafe(
-                        !sqlConfig?.query ? processedData : sqlConfig?.query
-                    );
+                    consumerResponse = await sql.unsafe(sqlConfig.query);
 
                     await sql.end();
                 } catch (e) {
@@ -698,7 +699,17 @@ export const consumerImportService = async (props: {
         }
 
         if(dataExchange.directResponseVisualizationId && dataExchange.callbackUrl) {
-            axios.post(dataExchange.callbackUrl, consumerResponse)
+            guardedPost(
+                dataExchange.callbackUrl,
+                consumerResponse,
+                {},
+                await peerGuardOptions()
+            ).catch((e) => {
+                Logger.error({
+                    message: `Direct response visualization callback failed: ${e.message}`,
+                    location: 'consumerImportService',
+                });
+            });
         }
 
         await dataExchange?.updateStatus(DataExchangeStatusEnum.IMPORT_SUCCESS);

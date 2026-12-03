@@ -1,6 +1,5 @@
 import { DataExchange, IDataExchange } from '../../../utils/types/dataExchange';
 import { handle } from '../../../libs/loaders/handler';
-import { getContract } from '../../../libs/third-party/contract';
 import { selfDescriptionProcessor } from '../../../utils/selfDescriptionProcessor';
 import {
     pepLeftOperandsVerification,
@@ -19,13 +18,46 @@ import { checksum } from '../../../functions/checksum.function';
 import { getEndpoint } from '../../../libs/loaders/configuration';
 import { getCredentialByIdService } from '../../private/v1/credential.private.service';
 import postgres from 'postgres';
+import {
+    authorizeProviderExport,
+    TrustedContract,
+} from '../../../utils/contractTrust';
+import { peerGuardOptions, TrustError } from '../../../utils/trustedOrigins';
+import { assertPublicProxy, assertPublicUrl } from '../../../utils/ssrfGuard';
 
 interface IProviderExportServiceOptions {
     infrastructureConfigurationId?: string;
 }
 
 /**
- * Provider Export Service
+ * Marks an exchange as refused without calling the endpoints it carries
+ * @param dataExchange
+ * @param error
+ */
+const refuseExport = async (dataExchange: IDataExchange, error: Error) => {
+    Logger.error({
+        message: `Export refused for data exchange ${dataExchange._id}: ${error.message}`,
+        location: 'ProviderExportService',
+    });
+    try {
+        dataExchange.status = DataExchangeStatusEnum.PROVIDER_EXPORT_ERROR;
+        dataExchange.payload = error.message;
+        dataExchange.error = {
+            message: error.message,
+            location: 'ProviderExportService',
+        };
+        await dataExchange.save();
+    } catch (e) {
+        Logger.error({
+            message: e.message,
+            location: e.stack,
+        });
+    }
+};
+
+/**
+ * Provider Export Service, only against a signed contract of the trusted contract manager,
+ * a consumer party of this contract and resources of the trusted catalog enabled locally
  * @param consumerDataExchange
  * @param dataPayload
  * @constructor
@@ -40,14 +72,40 @@ export const ProviderExportService = async (
     let endpointData: any;
     let data: any;
 
+    if (typeof consumerDataExchange !== 'string' || !consumerDataExchange) {
+        throw new TrustError('Invalid data exchange identifier', 400);
+    }
+
     //Get the data exchange
     const dataExchange = await DataExchange.findOne({
         consumerDataExchange: consumerDataExchange,
     });
 
+    if (!dataExchange) {
+        throw new TrustError('Data exchange not found', 404);
+    }
+
+    let trusted: TrustedContract;
+
     try {
-        // Get the contract
-        const [contractResp] = await handle(getContract(dataExchange.contract));
+        trusted = await authorizeProviderExport(dataExchange, !!dataPayload);
+        if (dataExchange.consumerEndpoint) {
+            await assertPublicUrl(
+                dataExchange.consumerEndpoint,
+                await peerGuardOptions()
+            );
+            await assertPublicProxy(
+                dataExchange.consumerProxy,
+                await peerGuardOptions()
+            );
+        }
+    } catch (e) {
+        await refuseExport(dataExchange, e);
+        throw e;
+    }
+
+    try {
+        const contractResp = trusted.contract;
 
         if(!dataPayload){
             const useServiceChain = dataExchange?.serviceChain &&
@@ -56,7 +114,7 @@ export const ProviderExportService = async (
             serviceOffering = selfDescriptionProcessor(
                 dataExchange.resources[0].serviceOffering,
                 dataExchange,
-                dataExchange.contract,
+                trusted.contractUrl,
                 contractResp
             );
 
@@ -67,7 +125,8 @@ export const ProviderExportService = async (
                 resourceID,
             } = await pepVerification({
                 targetResource: serviceOffering,
-                referenceURL: dataExchange.contract,
+                referenceURL: trusted.contractUrl,
+                referenceData: trusted.contract,
             });
 
             contract = contractID;
@@ -257,6 +316,7 @@ export const ProviderExportService = async (
                     "The policies can't be verified",
                     await getEndpoint()
                 );
+                throw new TrustError("The policies can't be verified");
             }
         } else {
             data = dataPayload
@@ -291,6 +351,8 @@ export const ProviderExportService = async (
             message: e.message,
             location: e.stack,
         });
+
+        if (e instanceof TrustError) throw e;
 
         await dataExchange?.updateStatus(
             DataExchangeStatusEnum.PROVIDER_EXPORT_ERROR,

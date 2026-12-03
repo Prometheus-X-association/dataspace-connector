@@ -4,6 +4,7 @@ import {
     providerExport,
     providerImport,
 } from '../../../controllers/public/v1/provider.public.controller';
+import { validate } from '../../middlewares/validator.middleware';
 const r: Router = Router();
 
 /**
@@ -42,11 +43,8 @@ const r: Router = Router();
  */
 r.post(
     '/export',
-    [
-        body('dataExchange').isObject(),
-        body('consumerEndpoint').isString(),
-        body('contract').isString(),
-    ],
+    [body('consumerDataExchange').isString().notEmpty()],
+    validate,
     providerExport
 );
 
@@ -76,7 +74,8 @@ r.post(
  */
 r.post(
     '/import',
-    [body('dataExchange').isObject(), body('data').isObject()],
+    [body('consumerDataExchange').isString().notEmpty()],
+    validate,
     providerImport
 );
 

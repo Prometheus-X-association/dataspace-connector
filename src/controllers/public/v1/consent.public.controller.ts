@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { decryptSignedConsent } from '../../../utils/decryptConsent';
+import { verifyConsent } from '../../../libs/third-party/validateConsent';
 import { postAccessToken } from '../../../libs/third-party/postAccessToken';
 import { postDataRequest } from '../../../libs/third-party/postDataRequest';
 import * as crypto from 'crypto';
@@ -29,10 +29,14 @@ export const exportConsent = async (req: Request, res: Response) => {
         // Generate access token
         const token = crypto.randomUUID();
 
-        // Decrypt signed consent
-        const decryptedConsent = await decryptSignedConsent(
+        const { decryptedConsent } = await verifyConsent(
             req.body.signedConsent,
-            req.body.encrypted
+            req.body.encrypted,
+            {
+                consentSignature: req.body.consentSignature,
+                requireToken: false,
+                roles: ['provider'],
+            }
         );
 
         //Create a data Exchange
@@ -65,7 +69,6 @@ export const exportConsent = async (req: Request, res: Response) => {
         // Send OK response to requester
         res.status(200).json({
             message: 'OK',
-            token,
             dataExchangeId: dataExchange._id,
         });
 
@@ -108,6 +111,9 @@ export const exportConsent = async (req: Request, res: Response) => {
             message: err.message,
             location: err.stack,
         });
+        if (!res.headersSent) {
+            return res.status(400).json({ error: 'Consent rejected' });
+        }
     }
 };
 
@@ -119,22 +125,47 @@ export const exportConsent = async (req: Request, res: Response) => {
 export const importConsent = async (req: Request, res: Response) => {
     try {
         // [opt] verify req.body for wanted information
-        const { dataProviderEndpoint, signedConsent, encrypted } = req.body;
+        const {
+            dataProviderEndpoint,
+            signedConsent,
+            encrypted,
+            consentSignature,
+        } = req.body;
         if (!dataProviderEndpoint || !signedConsent || !encrypted)
             return res.status(400).json({
                 error: 'missing params from request payload',
             });
 
+        const { decryptedConsent, validation } = await verifyConsent(
+            signedConsent,
+            encrypted,
+            { consentSignature, roles: ['consumer'] }
+        );
+        const expectedEndpoint =
+            validation.consent?.dataProvider?.endpoints?.dataExport ??
+            decryptedConsent.dataProvider?.endpoints?.dataExport;
+        if (!expectedEndpoint || dataProviderEndpoint !== expectedEndpoint) {
+            throw new Error(
+                'dataProviderEndpoint is not the export endpoint of the consent data provider'
+            );
+        }
+
         // Send OK response to requester
         res.status(200).json({ message: 'OK' });
 
-        // POST data request with signedConsent from body to the export service endpoint specified in payload
-        await postDataRequest(req.body);
+        // POST data request with signedConsent from body to the export service endpoint of the consent data provider
+        await postDataRequest({
+            ...req.body,
+            dataProviderEndpoint: expectedEndpoint,
+        });
     } catch (err) {
         Logger.error({
             message: err.message,
             location: err.stack,
         });
+        if (!res.headersSent) {
+            return res.status(400).json({ error: 'Consent rejected' });
+        }
     }
 };
 

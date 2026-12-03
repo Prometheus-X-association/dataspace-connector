@@ -5,6 +5,7 @@ export type CallbackMeta = PipelineMeta & {
         dataExchange: string;
         signedConsent: string;
         encrypted: string;
+        consentSignature?: string;
         params: unknown;
     };
 };
