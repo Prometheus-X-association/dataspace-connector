@@ -2,16 +2,28 @@ import fs, { readFileSync } from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { IDecryptedConsent } from './types/decryptConsent';
-import {getConsentUri, getProxy} from '../libs/loaders/configuration';
+import {
+    getConsentUri,
+    getProxy,
+    getServiceKey,
+} from '../libs/loaders/configuration';
 import axios from 'axios';
 import { urlChecker } from './urlChecker';
 import { Logger } from '../libs/loggers';
 import { consentManagerLogin } from '../controllers/private/v1/user.private.controller';
 import {checkConnectorProxy} from "../libs/third-party/proxy";
+import { verifyConsentSignature } from './consentVerification';
 
+/**
+ * Decrypts a consent received from the consent manager and verifies its signature:
+ * RS256 with the stored consent manager key, not expired, covering this exact signedConsent,
+ * issued for the decrypted consent id and for this connector.
+ * Signature enforcement follows CONSENT_SIGNATURE_REQUIRED, see verifyConsentSignature.
+ */
 export const decryptSignedConsent = async (
     signedConsent: string,
-    encrypted?: string
+    encrypted?: string,
+    consentSignature?: string
 ): Promise<IDecryptedConsent> => {
     let publicKeyFromFile;
     try {
@@ -71,7 +83,19 @@ export const decryptSignedConsent = async (
         decipher.final(),
     ]);
 
-    return JSON.parse(decryptedData.toString('utf-8'));
+    const decryptedConsent: IDecryptedConsent = JSON.parse(
+        decryptedData.toString('utf-8')
+    );
+
+    verifyConsentSignature({
+        signedConsent,
+        consentSignature,
+        publicKey: publicKeyFromFile,
+        consentId: decryptedConsent?._id,
+        serviceKey: await getServiceKey(),
+    });
+
+    return decryptedConsent;
 };
 
 /**

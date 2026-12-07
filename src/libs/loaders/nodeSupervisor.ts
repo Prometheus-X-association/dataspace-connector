@@ -250,6 +250,7 @@ export class SupervisorContainer {
         dataExchange?: string;
         signedConsent?: any;
         encrypted?: any;
+        consentSignature?: any;
         isLast: boolean;
     }): Promise<ChainConfig> {
         const {
@@ -260,6 +261,7 @@ export class SupervisorContainer {
             dataExchange,
             signedConsent,
             encrypted,
+            consentSignature,
             isLast,
         } = props;
         const chainConfig: ChainConfig = [];
@@ -281,6 +283,7 @@ export class SupervisorContainer {
                             dataExchange,
                             signedConsent,
                             encrypted,
+                            consentSignature,
                         },
                     },
                 },
@@ -291,7 +294,8 @@ export class SupervisorContainer {
                 serviceChain.pre,
                 dataExchange,
                 signedConsent,
-                encrypted
+                encrypted,
+                consentSignature
             ),
         });
         return chainConfig;
@@ -301,7 +305,8 @@ export class SupervisorContainer {
         pre: any[],
         dataExchange?: string,
         signedConsent?: any,
-        encrypted?: any
+        encrypted?: any,
+        consentSignature?: any
     ): Promise<
         {
             chainId: string;
@@ -313,6 +318,7 @@ export class SupervisorContainer {
                     configuration: {
                         signedConsent: any;
                         encrypted: any;
+                        consentSignature?: any;
                         infrastructureConfiguration: any;
                         dataExchange: string;
                         participantEndpoint: string;
@@ -354,6 +360,7 @@ export class SupervisorContainer {
                                     dataExchange,
                                     signedConsent,
                                     encrypted,
+                                    consentSignature,
                                 },
                             },
                         },

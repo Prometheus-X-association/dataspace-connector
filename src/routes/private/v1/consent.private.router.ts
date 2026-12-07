@@ -25,6 +25,7 @@ const r: Router = Router();
 
 r.post(
     '/',
+    auth,
     [
         body('data').isArray().exists(),
         body('privacyNoticeId').exists(),
@@ -111,9 +112,13 @@ r.delete('/:userId/:consentId', auth, revokeConsent);
  */
 r.get('/:userId/me/:id', auth, getMyConsentById);
 
-r.get('/:userId/privacy-notices/:privacyNoticeId', getUserPrivacyNoticeById);
+r.get(
+    '/:userId/privacy-notices/:privacyNoticeId',
+    auth,
+    getUserPrivacyNoticeById
+);
 
-r.post('/:consentId/data-exchange', consentDataExchange);
+r.post('/:consentId/data-exchange', auth, consentDataExchange);
 
 /**
  * @swagger

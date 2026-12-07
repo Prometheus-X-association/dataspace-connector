@@ -19,6 +19,10 @@ export class AccessRequest {
      * Fetcher configuration, useful for fetching reference values for leftOperand
      */
     fetcherConfig: FetcherConfig = {};
+    /*
+     * Reference document already fetched from a trusted source, used instead of fetching referenceURL
+     */
+    referenceData?: object;
 
     constructor(
         /*
@@ -31,6 +35,9 @@ export class AccessRequest {
         public referenceURL: string
     ) {}
 
+    public setReferenceData(referenceData: object) {
+        this.referenceData = referenceData;
+    }
     public setDataPath(dataPath: string) {
         this.referenceDataPath = dataPath;
     }
@@ -112,9 +119,14 @@ class PolicyEnforcementPoint {
     ): Promise<boolean> {
         try {
             const url = request.referenceURL;
-            const response = await axios.get(url, (await checkConnectorProxy({
-                configProxy: getProxy()
-            })));
+            const response = request.referenceData
+                ? { status: 200, data: request.referenceData }
+                : await axios.get(
+                      url,
+                      await checkConnectorProxy({
+                          configProxy: getProxy(),
+                      })
+                  );
             if (response.status === 200) {
                 const reference = response.data;
 

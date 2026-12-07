@@ -71,11 +71,7 @@ export const consentServiceGetPrivacyNotices = async (req: Request) => {
             await verifyConsentUri(
                 `consents/${userId}/${providerSd}/${consumerSd}`
             ),
-            {
-                headers: {
-                    'x-user-key': userId,
-                },
-            }
+            await userKeyAuth(userId)
         );
 
         return response.data;
@@ -104,11 +100,7 @@ export const consentServiceGetPrivacyNoticesByContract = async (
             await verifyConsentUri(
                 `consents/${userId}/${providerSd}/${consumerSd}/${contractSd}`
             ),
-            {
-                headers: {
-                    'x-user-key': userId,
-                },
-            }
+            await userKeyAuth(userId)
         );
 
         return response.data;
@@ -135,11 +127,7 @@ export const consentServiceGetPrivacyNoticeById = async (req: Request) => {
             await verifyConsentUri(
                 `consents/privacy-notices/${privacyNoticeId}`
             ),
-            {
-                headers: {
-                    'x-user-key': userId,
-                },
-            }
+            await userKeyAuth(userId)
         );
 
         // still usefull since the consent populate ?
@@ -174,11 +162,7 @@ export const consentServiceGiveConsent = async (req: Request) => {
                 }`
             ),
             { ...req.body },
-            {
-                headers: {
-                    'x-user-key': req.params.userId,
-                },
-            }
+            await userKeyAuth(req.params.userId)
         );
 
         return response.data;
@@ -203,11 +187,7 @@ export const consentServiceDataExchange = async (req: Request) => {
         const response = await axios.post(
             await verifyConsentUri(`consents/${consentId}/data-exchange`),
             {},
-            {
-                headers: {
-                    'x-user-key': req.params.userId,
-                },
-            }
+            await userKeyAuth(req.params.userId)
         );
 
         return response.data;
@@ -259,11 +239,7 @@ export const consentServiceMe = async (req: Request) => {
         await getUserIdentifier(req);
         const response = await axios.get(
             await verifyConsentUri('consents/me'),
-            {
-                headers: {
-                    'x-user-key': req.params.userId,
-                },
-            }
+            await userKeyAuth(req.params.userId)
         );
         return response.data.consents;
     } catch (e) {
@@ -285,11 +261,7 @@ export const consentServiceRevoke = async (req: Request) => {
         await getUserIdentifier(req);
         const response = await axios.delete(
             await verifyConsentUri(`consents/${req.params.consentId}`),
-            {
-                headers: {
-                    'x-user-key': req.params.userId,
-                },
-            }
+            await userKeyAuth(req.params.userId)
         );
         return response.data;
     } catch (e) {
@@ -311,11 +283,7 @@ export const consentServiceMeConsentById = async (req: Request) => {
         await getUserIdentifier(req);
         const response = await axios.get(
             await verifyConsentUri(`consents/me/${req.params.id}`),
-            {
-                headers: {
-                    'x-user-key': req.params.userId,
-                },
-            }
+            await userKeyAuth(req.params.userId)
         );
 
         await populate(response);
@@ -428,6 +396,36 @@ export const consentServiceResume = async (
 };
 
 /**
+ * use the /consents/pdi/ticket route of the consent manager
+ * Requests, server-side, a single-use ticket that opens the PDI for one user identifier of this participant
+ * @param userIdentifier
+ */
+export const consentServiceGetPdiTicket = async (
+    userIdentifier: string
+): Promise<string> => {
+    try {
+        const response = await axios.post(
+            await verifyConsentUri('consents/pdi/ticket'),
+            { userIdentifier },
+            await verifyConsentAuth()
+        );
+
+        if (typeof response?.data?.ticket !== 'string') {
+            throw new Error('The consent manager did not return a PDI ticket');
+        }
+
+        return response.data.ticket;
+    } catch (e) {
+        Logger.error({
+            message: e.message,
+            location: e.stack,
+        });
+
+        throw e;
+    }
+};
+
+/**
  * Check if the consent URI is configured and check URI string
  * @param route
  */
@@ -474,6 +472,20 @@ const verifyConsentAuth = async () => {
 };
 
 /**
+ * Request config acting for one of this participant's users: its consent manager JWT, which must own the user identifier, and the x-user-key
+ * @param userIdentifier
+ */
+const userKeyAuth = async (userIdentifier: string) => {
+    const auth = await verifyConsentAuth();
+    return {
+        headers: {
+            ...(auth?.headers ?? {}),
+            'x-user-key': userIdentifier,
+        },
+    };
+};
+
+/**
  * Check the date validity of the participant consent JWT stored in database
  * @param jwt
  */
@@ -499,7 +511,7 @@ const getUserIdentifier = async (req: Request) => {
     if (userIdParams) userId = userIdParams;
     else if (userIdBody) userId = userIdBody;
 
-    if (!userId) {
+    if (typeof userId !== 'string' || !userId) {
         Logger.error({
             message: 'No userId find in params',
             location: 'getUserPrivacyNotices',

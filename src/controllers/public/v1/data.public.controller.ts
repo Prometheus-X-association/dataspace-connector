@@ -19,7 +19,7 @@ export const exportData = async (
     res: Response,
     next: NextFunction
 ) => {
-    const { signedConsent, encrypted } = req.body;
+    const { signedConsent, encrypted, consentSignature } = req.body;
 
     if (!signedConsent || !encrypted)
         return res.status(400).json({
@@ -30,6 +30,7 @@ export const exportData = async (
         const result: DataExchangeResult = await exportDataService({
             signedConsent,
             encrypted,
+            consentSignature,
         });
 
         if (
@@ -70,6 +71,7 @@ export const importData = async (
             user,
             signedConsent,
             encrypted,
+            consentSignature,
             apiResponseRepresentation,
             isPayload,
             resource,
@@ -92,6 +94,7 @@ export const importData = async (
             user,
             signedConsent,
             encrypted,
+            consentSignature,
             apiResponseRepresentation,
             isPayload,
             resource,

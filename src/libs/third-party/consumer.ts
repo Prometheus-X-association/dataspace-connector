@@ -1,8 +1,12 @@
-import axios from 'axios';
+import { guardedPost } from '../../utils/ssrfGuard';
+import { peerGuardOptions } from '../../utils/trustedOrigins';
 import { urlChecker } from '../../utils/urlChecker';
 import {checkConnectorProxy} from "./proxy";
 import {getProxy} from "../loaders/configuration";
 
+/**
+ * POST the data to the consumer connector, the endpoint is a peer value and goes through the SSRF guard
+ */
 export const consumerImport = async (
     endpoint: string,
     dataExchangeId: string,
@@ -11,7 +15,7 @@ export const consumerImport = async (
     mimeType?: string
 ) => {
     if (!mimeType || mimeType === 'application/json') {
-        return axios.post(
+        return guardedPost(
             urlChecker(endpoint, 'consumer/import'),
             {
                 providerDataExchange: dataExchangeId,
@@ -29,21 +33,27 @@ export const consumerImport = async (
                     endpoint: endpoint,
                     configProxy: getProxy()
                 }))
-            }
+            },
+            await peerGuardOptions()
         );
     } else {
-        return axios.post(urlChecker(endpoint, 'consumer/import'), data, {
-            headers: {
-                'x-provider-data-exchange': dataExchangeId,
-                'x-api-response-representation': apiResponseRepresentation,
-                'content-Type': mimeType,
+        return guardedPost(
+            urlChecker(endpoint, 'consumer/import'),
+            data,
+            {
+                headers: {
+                    'x-provider-data-exchange': dataExchangeId,
+                    'x-api-response-representation': apiResponseRepresentation,
+                    'content-Type': mimeType,
+                },
+                maxBodyLength: Infinity,
+                ...(await checkConnectorProxy({
+                    dataExchangeId,
+                    endpoint: endpoint,
+                    configProxy: getProxy()
+                }))
             },
-            maxBodyLength: Infinity,
-            ...(await checkConnectorProxy({
-                dataExchangeId,
-                endpoint: endpoint,
-                configProxy: getProxy()
-            }))
-        });
+            await peerGuardOptions()
+        );
     }
 };
