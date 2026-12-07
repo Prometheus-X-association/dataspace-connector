@@ -10,6 +10,11 @@ export type ConsentImportPayload = {
     encrypted: string;
 
     /**
+     * The consent manager signature of the signed consent
+     */
+    consentSignature?: string;
+
+    /**
      * Only concerns Interoperability services
      * @experimental
      */

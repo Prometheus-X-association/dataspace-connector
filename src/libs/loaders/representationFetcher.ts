@@ -23,6 +23,53 @@ import { Readable } from 'stream';
 import { NodeHttpHandler } from '@aws-sdk/node-http-handler';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { randomUUID } from 'node:crypto';
+import { assertPublicUrl } from '../../utils/ssrfGuard';
+
+/**
+ * Host written in the catalog representation, null when the host itself is a placeholder
+ * @param template
+ */
+const catalogHost = (template: string): string | null => {
+    const authority = template.match(/^https?:\/\/([^/?#]+)/i);
+    if (!authority || authority[1].includes('{')) return null;
+    try {
+        return new URL(template.replace(/{([^}]*)}/g, 'x')).host;
+    } catch (e) {
+        return null;
+    }
+};
+
+/**
+ * A URL whose host does not come from the catalog representation goes through the SSRF guard and never receives a local credential,
+ * unless PDC_ALLOW_CREDENTIAL_ON_DYNAMIC_HOST=true
+ * @param template
+ * @param url
+ * @param withCredential
+ * @returns true when the host does not come from the catalog
+ */
+const assertRepresentationTarget = async (
+    template: string,
+    url: string,
+    withCredential: boolean
+): Promise<boolean> => {
+    let host: string;
+    try {
+        host = new URL(url).host;
+    } catch (e) {
+        throw new Error('Representation URL is not valid');
+    }
+    if (host === catalogHost(template)) return false;
+    await assertPublicUrl(url);
+    if (
+        withCredential &&
+        process.env.PDC_ALLOW_CREDENTIAL_ON_DYNAMIC_HOST !== 'true'
+    ) {
+        throw new Error(
+            'Credential refused: the representation host does not come from the catalog'
+        );
+    }
+    return true;
+};
 
 /**
  * POST data to given representation URL
@@ -468,6 +515,12 @@ export const getRepresentation = async (params: getPayloadType) => {
         url = endpoint;
     }
 
+    const dynamicHost = await assertRepresentationTarget(
+        endpoint,
+        url,
+        !!credential && params.method !== 'none'
+    );
+
     if (representationQueryParams?.length > 0) {
         const { url: urlWithParams } = await paramsMapper({
             resource,
@@ -508,6 +561,7 @@ export const getRepresentation = async (params: getPayloadType) => {
                 ...(mimeType && !mimeType.includes('application/json')
                     ? { responseType: 'arraybuffer' }
                     : {}),
+                ...(dynamicHost ? { maxRedirects: 0 } : {}),
             });
         case 'apiKey':
             return await axios.get(url, {
@@ -536,6 +590,7 @@ export const getRepresentation = async (params: getPayloadType) => {
                 ...(mimeType && !mimeType.includes('application/json')
                     ? { responseType: 'arraybuffer' }
                     : {}),
+                ...(dynamicHost ? { maxRedirects: 0 } : {}),
             });
         case 's3': {
             const s3Cred = s3Creds?.find((c) => c.type === 's3');
@@ -641,6 +696,7 @@ export const getRepresentation = async (params: getPayloadType) => {
                 ...(mimeType && !mimeType.includes('application/json')
                     ? { responseType: 'arraybuffer' }
                     : {}),
+                ...(dynamicHost ? { maxRedirects: 0 } : {}),
             });
     }
 };

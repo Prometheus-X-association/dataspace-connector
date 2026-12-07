@@ -1,13 +1,17 @@
 import { AccessRequest, PEP } from '../access-control/PolicyEnforcementPoint';
-import axios from 'axios';
 import { Regexes } from './regexes';
 import { Logger } from '../libs/loggers';
 import { config } from '../config/environment';
 import jwt from 'jsonwebtoken';
-import {getEndpoint, getProxy} from '../libs/loaders/configuration';
+import { getEndpoint } from '../libs/loaders/configuration';
 import { urlChecker } from './urlChecker';
 import Billing, { BillingTypes } from '../access-control/Billing';
-import {checkConnectorProxy} from "../libs/third-party/proxy";
+import {
+    assertContractSigned,
+    contractKey,
+    fetchTrustedContract,
+} from './contractTrust';
+import { assertTrustedContractUrl } from './trustedOrigins';
 
 export type PEPResult = {
     success: boolean;
@@ -18,30 +22,37 @@ export type PEPVerificationPayload = {
     consumerID?: string;
     targetResource: string;
     referenceURL: string;
+    referenceData?: any;
 };
 
 /**
- * PEP verification with the decrypted consent
+ * PEP verification against a signed contract of the trusted contract manager
  * @param params
  */
 export const pepVerification = async (
     params: PEPVerificationPayload
 ): Promise<PEPResult> => {
-    const contractSD = params.referenceURL;
     let resourceID;
 
     try {
+        const trusted = params.referenceData
+            ? {
+                  contractUrl: await assertTrustedContractUrl(
+                      params.referenceURL
+                  ),
+                  contract: params.referenceData,
+              }
+            : await fetchTrustedContract(params.referenceURL);
+        assertContractSigned(trusted.contract);
+
+        const contractSD = trusted.contractUrl;
+        const contract = { data: trusted.contract };
         const accessRequest = new AccessRequest(
             params.targetResource,
             contractSD
         );
+        accessRequest.setReferenceData(trusted.contract);
         const { consumerID } = params;
-        const contract = await axios.get(
-            contractSD,
-            (await checkConnectorProxy({
-                configProxy: getProxy()
-            }))
-        );
 
         if (
             contractSD.includes('contracts') &&
@@ -70,7 +81,7 @@ export const pepVerification = async (
                 resourceID = params.targetResource;
             }
         }
-        const contractID = Buffer.from(contractSD).toString('base64');
+        const contractID = contractKey(contractSD);
         const token = jwt.sign({ internal: true }, config.jwtInternalSecretKey);
 
         accessRequest.addFetcherConfig('count', {

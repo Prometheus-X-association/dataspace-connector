@@ -49,6 +49,12 @@ export const config: {
      * limit of express body size
      */
     limit: string;
+
+    /**
+     * Reject consents that do not carry a valid consent manager signature (CONSENT_SIGNATURE_REQUIRED, default true).
+     * When false, a missing signature is logged and accepted, an invalid one is still rejected.
+     */
+    consentSignatureRequired: boolean;
 } = {
     env: 'development',
     port: 3000,
@@ -60,6 +66,7 @@ export const config: {
     jwtInternalSecretKey: 'jwt-internal-secret-key',
     configurationFile: 'config.json',
     limit: '2mb',
+    consentSignatureRequired: true,
 };
 
 export const setupEnvironment = (customEnv?: string) => {
@@ -136,5 +143,7 @@ export const setupEnvironment = (customEnv?: string) => {
         process.env.WINSTON_LOGS_MAX_FILES || config.winstonLogsMaxFiles;
     config.winstonLogsMaxSize =
         process.env.WINSTON_LOGS_MAX_SIZE || config.winstonLogsMaxSize;
+    config.consentSignatureRequired =
+        process.env.CONSENT_SIGNATURE_REQUIRED !== 'false';
     config.configurationFile = configFile;
 };

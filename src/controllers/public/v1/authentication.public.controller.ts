@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { Configuration } from '../../../utils/types/configuration';
 import { errorRes } from '../../../libs/api/APIResponse';
@@ -9,7 +10,18 @@ import {
 import { restfulResponse } from '../../../libs/api/RESTfulResponse';
 
 /**
- * Login a participant into the connector
+ * Compares two secrets in constant time.
+ */
+const isSameSecret = (provided: string, expected: unknown): boolean => {
+    if (typeof expected !== 'string' || !expected) return false;
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+/**
+ * Login a participant into the connector.
+ * Credentials must be non-empty strings; the secret is checked in constant time.
  */
 export const login = async (
     req: Request,
@@ -17,12 +29,25 @@ export const login = async (
     next: NextFunction
 ) => {
     try {
-        const config = await Configuration.findOne({
-            serviceKey: req.body.serviceKey,
-            secretKey: req.body.secretKey,
-        }).lean();
+        const { serviceKey, secretKey } = req.body ?? {};
 
-        if (!config)
+        if (
+            typeof serviceKey !== 'string' ||
+            typeof secretKey !== 'string' ||
+            !serviceKey ||
+            !secretKey
+        )
+            return errorRes({
+                req,
+                res,
+                code: 400,
+                errorMsg: 'Invalid credentials format',
+                message: 'serviceKey and secretKey must be strings',
+            });
+
+        const config = await Configuration.findOne({ serviceKey }).lean();
+
+        if (!config || !isSameSecret(secretKey, config.secretKey))
             return errorRes({
                 req,
                 res,
@@ -32,8 +57,8 @@ export const login = async (
             });
 
         const token = await generateBearerTokenForLoginRoutes(
-            req.body.serviceKey,
-            req.body.secretKey
+            serviceKey,
+            secretKey
         );
 
         return restfulResponse(res, 200, token);

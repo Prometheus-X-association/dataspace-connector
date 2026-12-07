@@ -1,4 +1,5 @@
 import { UserIdentifier } from './userIdentifier';
+import { AuthoritativeConsent, ConsentRole } from '../consentVerification';
 
 /**
  * Returned data after a consent has been successfully
@@ -10,6 +11,16 @@ export type ValidationData = {
      * Verification status of the consent
      */
     verified: boolean;
+
+    /**
+     * Roles of this connector on the consent, returned by consent managers that support the cross-check
+     */
+    callerRoles?: ConsentRole[];
+
+    /**
+     * The consent as recorded by the consent manager, returned when this connector is a party to it
+     */
+    consent?: AuthoritativeConsent;
 
     /**
      * The user information in the Export Service

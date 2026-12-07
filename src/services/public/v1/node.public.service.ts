@@ -37,6 +37,7 @@ type CallbackMeta = PipelineMeta & {
         dataExchange: string;
         signedConsent: string;
         encrypted: string;
+        consentSignature?: string;
         params: unknown;
     };
 };
@@ -126,18 +127,21 @@ export const nodeCallbackService = async (props: {
                 (meta as CallbackMeta).configuration.signedConsent &&
                 (meta as CallbackMeta).configuration.encrypted
             ) {
-                const { signedConsent, encrypted } = (meta as CallbackMeta)
-                    .configuration;
+                const { signedConsent, encrypted, consentSignature } = (
+                    meta as CallbackMeta
+                ).configuration;
 
                 decryptedConsent = await decryptSignedConsent(
                     signedConsent,
-                    encrypted
+                    encrypted,
+                    consentSignature
                 );
 
                 // Send validation verification to VisionsTrust to receive user info and DataTypes
                 const validation = await validateConsent(
                     signedConsent,
-                    encrypted
+                    encrypted,
+                    { consentSignature }
                 );
 
                 const { verified } = validation;

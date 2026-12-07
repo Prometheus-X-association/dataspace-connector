@@ -12,11 +12,26 @@ import { handle } from '../loaders/handler';
 import { urlChecker } from '../../utils/urlChecker';
 import { Logger } from '../loggers';
 import {checkConnectorProxy} from "./proxy";
+import {
+    assertTrustedCatalogUrl,
+    getTrustedCatalogOrigins,
+    refuseRedirectOutside,
+} from '../../utils/trustedOrigins';
 
+/**
+ * GET a catalog document, only from the configured catalog (or PDC_TRUSTED_CATALOG_ORIGINS)
+ * @param endpoint
+ * @param options
+ */
 export const getCatalogData = async (endpoint: string, options?: any) => {
-    return axios.get(endpoint, {...options, ...(await checkConnectorProxy({
-        configProxy: getProxy()
-    }))});
+    await assertTrustedCatalogUrl(endpoint);
+    return axios.get(endpoint, {
+        ...options,
+        ...(await checkConnectorProxy({
+            configProxy: getProxy(),
+        })),
+        beforeRedirect: refuseRedirectOutside(await getTrustedCatalogOrigins()),
+    });
 };
 
 /**

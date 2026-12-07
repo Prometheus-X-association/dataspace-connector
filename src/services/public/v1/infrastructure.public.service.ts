@@ -17,11 +17,12 @@ export const triggerInfrastructureFlowService = async (props: {
      data: any,
      signedConsent?: any,
      encrypted?: any,
+     consentSignature?: any,
      dataPayload?: boolean
 }) => {
     try {
 
-        const { serviceChain, dataExchange, data, signedConsent, encrypted, dataPayload } = props;
+        const { serviceChain, dataExchange, data, signedConsent, encrypted, consentSignature, dataPayload } = props;
 
         // library implementation
         const nodeSupervisor = await SupervisorContainer.getInstance(
@@ -68,6 +69,7 @@ export const triggerInfrastructureFlowService = async (props: {
                             dataExchange.consumerDataExchange,
                         signedConsent: signedConsent,
                         encrypted: encrypted,
+                        consentSignature: consentSignature,
                         isLast: index === serviceChain.services.length - 1,
                     }))
                 );

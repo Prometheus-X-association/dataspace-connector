@@ -2,6 +2,54 @@ import { NextFunction, Request, Response } from 'express';
 import { restfulResponse } from '../../../libs/api/RESTfulResponse';
 import { DataExchange } from '../../../utils/types/dataExchange';
 import { DataExchangeStatusEnum } from '../../../utils/enums/dataExchangeStatusEnum';
+import { assertPublicProxy, assertPublicUrl } from '../../../utils/ssrfGuard';
+import {
+    assertTrustedCatalogUrl,
+    assertTrustedContractUrl,
+    peerGuardOptions,
+} from '../../../utils/trustedOrigins';
+
+const UPDATABLE_FIELDS = [
+    'consumerDataExchange',
+    'providerDataExchange',
+    'status',
+    'payload',
+    'error',
+    'providerData',
+];
+
+/**
+ * Refuses exchange fields pointing outside of the trusted contract manager and catalog, or to internal endpoints
+ * @param payload
+ */
+const assertExchangeTargets = async (payload: any) => {
+    if (payload?.contract !== undefined) {
+        await assertTrustedContractUrl(payload.contract);
+    }
+
+    for (const endpoint of [
+        payload?.consumerEndpoint,
+        payload?.providerEndpoint,
+    ]) {
+        if (endpoint) {
+            await assertPublicUrl(endpoint, await peerGuardOptions());
+        }
+    }
+
+    for (const proxy of [payload?.consumerProxy, payload?.providerProxy]) {
+        await assertPublicProxy(proxy, await peerGuardOptions());
+    }
+
+    for (const element of [
+        ...(payload?.resources ?? []),
+        ...(payload?.purposes ?? []),
+    ]) {
+        if (element?.resource) await assertTrustedCatalogUrl(element.resource);
+        if (element?.serviceOffering) {
+            await assertTrustedCatalogUrl(element.serviceOffering);
+        }
+    }
+};
 
 /**
  * create a data exchange
@@ -15,10 +63,16 @@ export const createDataExchange = async (
     next: NextFunction
 ) => {
     try {
+        await assertExchangeTargets(req.body);
         const dataExchange = await DataExchange.create({ ...req.body });
         await dataExchange.syncWithParticipant();
         return restfulResponse(res, 200, dataExchange);
     } catch (err) {
+        if (err.statusCode) {
+            return restfulResponse(res, err.statusCode, {
+                error: err.message,
+            });
+        }
         next(err);
     }
 };
@@ -67,7 +121,7 @@ export const getDataExchangeById = async (
 };
 
 /**
- * update a data exchange
+ * update the synchronisation fields of a data exchange (ids, status, error, provider data)
  * @param req
  * @param res
  * @param next
@@ -78,11 +132,16 @@ export const updateDataExchange = async (
     next: NextFunction
 ) => {
     try {
+        const update: { [key: string]: unknown } = {};
+        for (const field of UPDATABLE_FIELDS) {
+            if (req.body?.[field] !== undefined) {
+                update[field] = req.body[field];
+            }
+        }
+
         const dataExchange = await DataExchange.findByIdAndUpdate(
             req.params.id,
-            {
-                ...req.body,
-            }
+            update
         );
 
         if (!dataExchange) {

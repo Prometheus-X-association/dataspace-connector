@@ -3,10 +3,11 @@ import { restfulResponse } from '../../../libs/api/RESTfulResponse';
 import { getConsentUri } from '../../../libs/loaders/configuration';
 import { urlChecker } from '../../../utils/urlChecker';
 import { User } from '../../../utils/types/user';
-import { consentManagerLogin } from './user.private.controller';
+import { consentServiceGetPdiTicket } from '../../../libs/third-party/consent';
 
 /**
- * Get the Iframe url
+ * Get the Iframe url.
+ * The url only carries a single-use ticket obtained server-side from the consent manager: no participant token, no user identifier.
  */
 export const getIframeURL = async (
     req: Request,
@@ -16,16 +17,36 @@ export const getIframeURL = async (
     try {
         const { privacyNoticeId, userId } = req.query;
 
-        //get user identifier Id
+        if (
+            typeof userId !== 'string' ||
+            !userId ||
+            (privacyNoticeId !== undefined &&
+                typeof privacyNoticeId !== 'string')
+        ) {
+            return restfulResponse(res, 400, {
+                error: 'Invalid userId or privacyNoticeId',
+            });
+        }
+
         const user = await User.findOne({ internalID: userId }).lean();
+
+        if (!user?.userIdentifier) {
+            return restfulResponse(res, 404, { error: 'User not found' });
+        }
+
+        const ticket = await consentServiceGetPdiTicket(
+            String(user.userIdentifier)
+        );
 
         return restfulResponse(res, 200, {
             url: urlChecker(
                 await getConsentUri(),
-                `consents/pdi/iframe?userIdentifier=${
-                    user.userIdentifier
-                }&participant=${await consentManagerLogin()}${
-                    privacyNoticeId ? `&privacyNoticeId=${privacyNoticeId}` : ''
+                `consents/pdi/iframe?ticket=${encodeURIComponent(ticket)}${
+                    typeof privacyNoticeId === 'string' && privacyNoticeId
+                        ? `&privacyNoticeId=${encodeURIComponent(
+                              privacyNoticeId
+                          )}`
+                        : ''
                 }`
             ),
         });

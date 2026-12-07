@@ -37,6 +37,7 @@ export const authorizeControlPlaneExchange = async (
                 ? {
                       signedConsent: req.body.signedConsent,
                       encrypted: req.body.encrypted,
+                      consentSignature: req.body.consentSignature,
                   }
                 : undefined
         );
@@ -69,6 +70,7 @@ export const createConsentControlPlaneExchangeRequest = async (
             {
                 signedConsent: req.body.signedConsent,
                 encrypted: req.body.encrypted,
+                consentSignature: req.body.consentSignature,
             },
             req.body.callbackUrl
         );
